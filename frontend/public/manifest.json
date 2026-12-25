@@ -1,0 +1,13 @@
+{
+  "name": "AEGIS — AI Agent Security Platform",
+  "short_name": "AEGIS",
+  "description": "Manage AI agents, set permissions, approve sensitive actions, and test AI security.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b0f14",
+  "theme_color": "#0b0f14",
+  "orientation": "portrait",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
