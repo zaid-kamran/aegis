@@ -166,7 +166,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
     if c, err := r.Cookie("aegis_session"); err == nil {
         _, _ = s.db.Exec(r.Context(), `DELETE FROM sessions WHERE token=$1`, c.Value)
     }
-    http.SetCookie(w, &http.Cookie{Name: "aegis_session", Value: "", Path: "/", MaxAge: -1})
+    clearSessionCookie(w)
     writeJSON(w, 200, map[string]string{"ok": "true"})
 }
 
@@ -201,11 +201,28 @@ func newToken() string {
     return hex.EncodeToString(b)
 }
 
+func cookieSameSiteSecure() (http.SameSite, bool) {
+    if os.Getenv("FRONTEND_URL") != "" {
+        return http.SameSiteNoneMode, true
+    }
+    return http.SameSiteLaxMode, false
+}
+
 func setSessionCookie(w http.ResponseWriter, tok string) {
+    sameSite, secure := cookieSameSiteSecure()
     http.SetCookie(w, &http.Cookie{
         Name: "aegis_session", Value: tok, Path: "/",
-        HttpOnly: true, SameSite: http.SameSiteLaxMode,
+        HttpOnly: true, SameSite: sameSite, Secure: secure,
         MaxAge: 7 * 24 * 3600,
+    })
+}
+
+func clearSessionCookie(w http.ResponseWriter) {
+    sameSite, secure := cookieSameSiteSecure()
+    http.SetCookie(w, &http.Cookie{
+        Name: "aegis_session", Value: "", Path: "/",
+        HttpOnly: true, SameSite: sameSite, Secure: secure,
+        MaxAge: -1,
     })
 }
 
@@ -560,6 +577,29 @@ func (s *Server) orgAgents(w http.ResponseWriter, r *http.Request) {
         s.logAudit(r.Context(), &uid, &id, "org.agent.create", id, map[string]any{"name": b.Name, "permissions": b.Permissions})
         writeJSON(w, 201, map[string]string{"id": id, "name": b.Name})
 
+    case http.MethodDelete:
+        id := r.URL.Query().Get("id")
+        orgID := r.URL.Query().Get("org_id")
+        if id == "" || orgID == "" {
+            writeJSON(w, 400, map[string]string{"error": "id and org_id required"})
+            return
+        }
+        if !s.isOrgAdmin(r.Context(), orgID, uid) {
+            writeJSON(w, 403, map[string]string{"error": "admin required"})
+            return
+        }
+        tag, err := s.db.Exec(r.Context(), `DELETE FROM agents WHERE id=$1 AND org_id=$2`, id, orgID)
+        if err != nil {
+            writeJSON(w, 500, map[string]string{"error": err.Error()})
+            return
+        }
+        if tag.RowsAffected() == 0 {
+            writeJSON(w, 404, map[string]string{"error": "not found"})
+            return
+        }
+        s.logAudit(r.Context(), &uid, nil, "org.agent.delete", id, nil)
+        writeJSON(w, 200, map[string]string{"deleted": id})
+
     default:
         writeJSON(w, 405, map[string]string{"error": "method not allowed"})
     }
@@ -723,7 +763,7 @@ func (s *Server) orgProjects(w http.ResponseWriter, r *http.Request) {
         writeJSON(w, 200, map[string]string{"deleted": id})
 
     default:
-        writeJSON(w, 405, map[string]string{"error": "method not allowed"})
+            writeJSON(w, 405, map[string]string{"error": "method not allowed"})
     }
 }
 
@@ -1021,7 +1061,6 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
     w.WriteHeader(code)
     json.NewEncoder(w).Encode(v)
 }
-
 
 func pickProvider() provider.Provider {
     switch os.Getenv("AI_PROVIDER") {
